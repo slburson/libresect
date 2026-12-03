@@ -278,7 +278,7 @@ static resect_filter_status resect_cursor_filter_status(resect_filtering_context
             check_vis: {
                 enum CXVisibilityKind visibility = clang_getCursorVisibility(cursor);
                 if (visibility == CXVisibility_Hidden) {
-                    if (resect_filtering_context_diagnostics_level(filtering) >= RESECT_DIAGNOSTICS_DEBUG) {
+                    if (resect_filtering_context_diagnostics_level(filtering) >= RESECT_DIAGNOSTICS_INFO) {
                         fprintf(stderr, "(libresect) Excluding hidden symbol: %s\n",
                                 resect_string_to_c(full_name));
                     }

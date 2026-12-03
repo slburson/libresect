@@ -97,26 +97,46 @@ done:
 
 resect_filter_status resect_filtering_status(resect_filtering_context context, const char *declaration_name,
                                              const char *declaration_source) {
-    if (match_pattern_collection(context->enforced_definition_patterns, declaration_name) ||
-        match_pattern_collection(context->enforced_source_patterns, declaration_source)) {
+    resect_bool log = resect_filtering_context_diagnostics_level(context) >= RESECT_DIAGNOSTICS_INFO;
+
+    if (match_pattern_collection(context->enforced_definition_patterns, declaration_name)) {
+        if (log) fprintf(stderr, "(libresect) Enforcing name: %s\n", declaration_name);
+        return RESECT_FILTER_STATUS_ENFORCED;
+    }
+    if (match_pattern_collection(context->enforced_source_patterns, declaration_source)) {
+        if (log) fprintf(stderr, "(libresect) Enforcing file: %s\n", declaration_source);
         return RESECT_FILTER_STATUS_ENFORCED;
     }
 
-    if (match_pattern_collection(context->excluded_definition_patterns, declaration_name) ||
-        match_pattern_collection(context->excluded_source_patterns, declaration_source)) {
+    if (match_pattern_collection(context->excluded_definition_patterns, declaration_name)) {
+        if (log) fprintf(stderr, "(libresect) Excluding name: %s\n", declaration_name);
         return RESECT_FILTER_STATUS_EXCLUDED;
-        }
+    }
+    if (match_pattern_collection(context->excluded_source_patterns, declaration_source)) {
+        if (log) fprintf(stderr, "(libresect) Excluding file: %s\n", declaration_source);
+        return RESECT_FILTER_STATUS_EXCLUDED;
+    }
 
-    if (match_pattern_collection(context->ignored_definition_patterns, declaration_name) ||
-        match_pattern_collection(context->ignored_source_patterns, declaration_source)) {
+    if (match_pattern_collection(context->ignored_definition_patterns, declaration_name)) {
+        if (log) fprintf(stderr, "(libresect) Ignoring name: %s\n", declaration_name);
         return RESECT_FILTER_STATUS_IGNORED;
-        }
+    }
+    if (match_pattern_collection(context->ignored_source_patterns, declaration_source)) {
+        if (log) fprintf(stderr, "(libresect) Ignoring file: %s\n", declaration_source);
+        return RESECT_FILTER_STATUS_IGNORED;
+    }
 
-    if (match_pattern_collection(context->included_definition_patterns, declaration_name) ||
-        match_pattern_collection(context->included_source_patterns, declaration_source)) {
+    if (match_pattern_collection(context->included_definition_patterns, declaration_name)) {
+        if (log) fprintf(stderr, "(libresect) Including name: %s\n", declaration_name);
+        return RESECT_FILTER_STATUS_INCLUDED;
+    }
+    if (match_pattern_collection(context->included_source_patterns, declaration_source)) {
+        if (log) fprintf(stderr, "(libresect) Including file: %s\n", declaration_source);
         return RESECT_FILTER_STATUS_INCLUDED;
     }
 
+    if (log) fprintf(stderr, "(libresect) Default-ignoring name: %s\n    file: %s\n",
+                     declaration_name, declaration_source);
     return RESECT_FILTER_STATUS_IGNORED;
 }
 
