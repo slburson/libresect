@@ -4,6 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <pthread.h>
+#include <stdio.h>
+#endif
+
 #include <clang-c/Index.h>
 
 /*
@@ -280,7 +285,86 @@ resect_language resect_unit_get_language(resect_translation_unit unit) {
     return resect_get_language(unit->context);
 }
 
+/*
+ * BIG-STACK EXECUTION
+ *
+ * Parsing and freeing recurse deeply over the declaration graph (thousands of frames for large
+ * C++ code bases). The caller's thread may have a small stack -- e.g., SBCL on arm64 gives
+ * non-initial threads a 1MB native stack -- so we run that work on a dedicated thread with a
+ * large stack. The stack size defaults to RESECT_DEFAULT_STACK_SIZE and can be overridden with
+ * the environment variable RESECT_STACK_SIZE_MB. Setting it to 0 runs in the calling thread.
+ */
+#define RESECT_DEFAULT_STACK_SIZE ((size_t) 256 * 1024 * 1024)
+
+typedef void (*resect_big_stack_fn)(void *);
+
+#ifndef _WIN32
+struct P_resect_big_stack_call {
+    resect_big_stack_fn fn;
+    void *arg;
+};
+
+static void *resect_big_stack_trampoline(void *data) {
+    struct P_resect_big_stack_call *call = data;
+    call->fn(call->arg);
+    return NULL;
+}
+
+static size_t resect_big_stack_size() {
+    const char *env = getenv("RESECT_STACK_SIZE_MB");
+    if (env != NULL && *env != '\0') {
+        char *end;
+        unsigned long long mb = strtoull(env, &end, 10);
+        if (*end == '\0') {
+            return (size_t) mb * 1024 * 1024;
+        }
+    }
+    return RESECT_DEFAULT_STACK_SIZE;
+}
+#endif
+
+static void resect_run_with_big_stack(resect_big_stack_fn fn, void *arg) {
+#ifndef _WIN32
+    size_t stack_size = resect_big_stack_size();
+    if (stack_size > 0) {
+        struct P_resect_big_stack_call call = {fn, arg};
+        pthread_attr_t attr;
+        pthread_t thread;
+        if (pthread_attr_init(&attr) == 0) {
+            int ok = pthread_attr_setstacksize(&attr, stack_size) == 0
+                     && pthread_create(&thread, &attr, resect_big_stack_trampoline, &call) == 0;
+            pthread_attr_destroy(&attr);
+            if (ok) {
+                pthread_join(thread, NULL);
+                return;
+            }
+        }
+        fprintf(stderr, "libresect: couldn't create big-stack thread; running in calling thread\n");
+    }
+#endif
+    fn(arg);
+}
+
+static resect_translation_unit resect_parse_impl(const char *filename, resect_parse_options options);
+
+struct P_resect_parse_call {
+    const char *filename;
+    resect_parse_options options;
+    resect_translation_unit result;
+};
+
+static void resect_parse_thunk(void *data) {
+    struct P_resect_parse_call *call = data;
+    call->result = resect_parse_impl(call->filename, call->options);
+}
+
 resect_translation_unit resect_parse(const char *filename, resect_parse_options options) {
+    struct P_resect_parse_call call = {filename, options, NULL};
+    resect_run_with_big_stack(resect_parse_thunk, &call);
+    return call.result;
+}
+
+static resect_translation_unit resect_parse_impl(const char *filename, resect_parse_options options) {
     int clang_argc = (int) resect_collection_size(options->args);
     char **clang_argv = malloc(clang_argc * sizeof(char *));
 
@@ -359,10 +443,15 @@ resect_translation_unit resect_parse(const char *filename, resect_parse_options 
     return result;
 }
 
-void resect_free(resect_translation_unit result) {
+static void resect_free_impl(void *data) {
+    resect_translation_unit result = data;
     resect_set deallocated = resect_set_create();
     resect_context_free(result->context, deallocated);
     resect_collection_free(result->declarations);
     resect_set_free(deallocated);
     free(result);
+}
+
+void resect_free(resect_translation_unit result) {
+    resect_run_with_big_stack(resect_free_impl, result);
 }
